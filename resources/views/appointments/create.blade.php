@@ -19,6 +19,18 @@
             position: absolute; right: 0; top: 0; width: 100%; height: 100%;
             cursor: pointer; opacity: 0; background: transparent;
         }
+        .air-datepicker-cell.-day-.-other-month-:not(.appointment-past-date):not(.-selected-):not(.-current-) {
+            color: var(--adp-color);
+        }
+        .air-datepicker-cell.-day-.-other-month-.-current-:not(.-selected-):not(.-focus-) {
+            color: var(--adp-color-current-date);
+        }
+        .air-datepicker-cell.-day-.-other-month-.-current-.-focus-:not(.-selected-) {
+            color: var(--adp-color);
+        }
+        .air-datepicker-cell.-day-.appointment-past-date:not(.-selected-) {
+            color: #dedede;
+        }
     </style>
 
     <div class="app-container">
@@ -279,6 +291,11 @@
 
                 new AirDatepicker(startDateInput, {
                     locale: ruLocale, dateFormat: 'yyyy-MM-dd', firstDay: 1, buttons: ['today', 'clear'],
+                    onRenderCell: function ({ date, cellType }) {
+                        if (cellType === 'day' && date.getTime() < new Date().setHours(0, 0, 0, 0)) {
+                            return { classes: 'appointment-past-date' };
+                        }
+                    },
                     onSelect: function ({ date, formattedDate }) {
                         startDateInput.value = date ? formattedDate : '';
                         combineDateTime(); recalculateEndTime(); checkOverlap(); loadAvailableSlots();
