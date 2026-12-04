@@ -12,13 +12,13 @@ class TransactionController extends Controller
     public function index(Request $request)
     {
         $query = Auth::user()->transactions()->orderBy('transaction_date', 'desc');
+        $now = Carbon::now();
 
         if ($request->filled('type')) {
             $query->where('type', $request->type);
         }
 
         if ($request->filled('period')) {
-            $now = Carbon::now();
             switch ($request->period) {
                 case 'week':
                     $start = $now->copy()->startOfWeek();
@@ -32,13 +32,16 @@ class TransactionController extends Controller
                     $start = $now->copy()->startOfYear();
                     $end = $now->copy()->endOfYear();
                     break;
-                default:
+                case 'all':
                     $start = null;
                     $end = null;
+                    break;
             }
             if ($start && $end) {
                 $query->whereBetween('transaction_date', [$start, $end]);
             }
+        } else {
+            $query->whereBetween('transaction_date', [$now->copy()->startOfMonth(), $now->copy()->endOfMonth()]);
         }
 
         $statsQuery = clone $query;

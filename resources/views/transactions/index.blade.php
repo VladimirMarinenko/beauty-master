@@ -60,10 +60,10 @@
                 <div class="flex-1 min-w-[45%]">
                     <label class="block text-xs font-semibold mb-1" style="color: var(--muted);">Период</label>
                     <select name="period" class="input-field">
-                        <option value="">Все периоды</option>
-                        <option value="week" {{ request('period') == 'week' ? 'selected' : '' }}>Неделя</option>
                         <option value="month" {{ request('period') == 'month' ? 'selected' : '' }}>Месяц</option>
+                        <option value="all" {{ request('period') == 'all' ? 'selected' : '' }}>Все периоды</option>
                         <option value="year" {{ request('period') == 'year' ? 'selected' : '' }}>Год</option>
+                        <option value="week" {{ request('period') == 'week' ? 'selected' : '' }}>Неделя</option>
                     </select>
                 </div>
                 <button type="submit" class="btn-secondary" style="width: auto; padding: 10px 16px;">
