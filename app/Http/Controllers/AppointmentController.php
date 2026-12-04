@@ -9,6 +9,7 @@ use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Validator;
+use App\Models\MasterDayOff;
 
 class AppointmentController extends Controller
 {
@@ -18,22 +19,29 @@ class AppointmentController extends Controller
         return view('appointments.index', compact('services'));
     }
 
-    public function events()
+
+
+    public function events(Request $request)
     {
-        $appointments = Auth::user()->appointments()
+        $user = Auth::user();
+        $calendarView = $request->query('view', 'listWeek');
+
+        // Обычные записи мастера.
+        $appointments = $user->appointments()
             ->with('service')
             ->get()
             ->map(function ($appointment) {
-                // service_ids — массив, service_id — legacy.
-                // Фильтруем null (услуга могла быть удалена → nullOnDelete).
                 $rawIds = $appointment->service_ids ?: [$appointment->service_id];
-                if (!is_array($rawIds)) {
+
+                if (! is_array($rawIds)) {
                     $rawIds = [];
                 }
-                $serviceIds = array_values(array_filter($rawIds, fn($id) => !empty($id)));
 
-                // Название услуг: либо из БД, либо «Услуга удалена»
-                $serviceNames = !empty($serviceIds)
+                $serviceIds = array_values(
+                    array_filter($rawIds, fn ($id) => ! empty($id))
+                );
+
+                $serviceNames = ! empty($serviceIds)
                     ? Service::whereIn('id', $serviceIds)->pluck('name')->implode(', ')
                     : null;
 
@@ -49,6 +57,7 @@ class AppointmentController extends Controller
                     'backgroundColor' => $this->getStatusColor($appointment->status),
                     'borderColor' => $this->getStatusColor($appointment->status),
                     'extendedProps' => [
+                        'type' => 'appointment',
                         'client_phone' => $appointment->client_phone,
                         'client_email' => $appointment->client_email,
                         'status' => $appointment->status,
@@ -62,21 +71,189 @@ class AppointmentController extends Controller
                 ];
             });
 
-        return response()->json($appointments);
+        // В режиме списка показываем только реальные записи.
+        if ($calendarView === 'listWeek') {
+            return response()->json($appointments->values());
+        }
+
+        // Исключения доступности мастера.
+        $daysOff = collect();
+
+        if (in_array($calendarView, ['dayGridMonth', 'timeGridDay'], true)) {
+            $daysOff = $user->daysOff()
+                ->orderBy('date')
+                ->get()
+                ->filter(function ($dayOff) use ($calendarView) {
+                    if ($calendarView === 'dayGridMonth') {
+                        return (bool) $dayOff->is_all_day;
+                    }
+
+                    return ! $dayOff->is_all_day;
+                })
+                ->map(function ($dayOff) {
+                    $date = $dayOff->date->format('Y-m-d');
+
+                    if ($dayOff->is_all_day) {
+                        return [
+                            'id' => 'day-off-' . $dayOff->id,
+                            'title' => 'ВЫХОДНОЙ',
+                            'start' => $date,
+                            'end' => $dayOff->date->copy()->addDay()->format('Y-m-d'),
+                            'allDay' => true,
+                            'backgroundColor' => '#e5e7eb',
+                            'borderColor' => '#e5e7eb',
+                            'textColor' => '#dc2626',
+                            'editable' => false,
+                            'extendedProps' => [
+                                'type' => 'day_off',
+                                'is_all_day' => true,
+                            ],
+                        ];
+                    }
+
+                    return [
+                        'id' => 'day-off-' . $dayOff->id,
+                        'title' => '',
+                        'start' => $date . 'T' . substr($dayOff->start_time, 0, 8),
+                        'end' => $date . 'T' . substr($dayOff->end_time, 0, 8),
+                        'display' => 'background',
+                        'backgroundColor' => '#deb4b4',
+                        'editable' => false,
+                        'extendedProps' => [
+                            'type' => 'day_off',
+                            'is_all_day' => false,
+                        ],
+                    ];
+                })
+                ->values();
+        }
+
+        // Обычные выходные по недельному расписанию.
+        // Отображаем только в месячном календаре.
+        $weeklyDaysOff = collect();
+
+        if ($calendarView === 'dayGridMonth') {
+            $weeklyDaysOff = collect(range(1, 7))
+                ->filter(function ($isoDay) use ($user) {
+                    return $user->workHoursForDay($isoDay) === null;
+                })
+                ->map(function ($isoDay) {
+                    return [
+                        'id' => 'weekly-day-off-' . $isoDay,
+                        'title' => 'ВЫХОДНОЙ',
+                        'daysOfWeek' => [$isoDay % 7],
+                        'allDay' => true,
+                        'display' => 'auto',
+                        'backgroundColor' => '#deb4b4',
+                        'borderColor' => '#e5e7eb',
+                        'textColor' => '#dc2626',
+                        'editable' => false,
+                        'extendedProps' => [
+                            'type' => 'day_off',
+                            'is_all_day' => true,
+                            'is_weekly' => true,
+                        ],
+                    ];
+                })
+                ->values();
+        }
+
+        // Обеденные перерывы по недельному расписанию.
+        // Отображаем в дневном и недельном календаре.
+        $weeklyBreaks = collect();
+
+        if (in_array($calendarView, ['timeGridDay', 'timeGridWeek'], true)) {
+            $weeklyBreaks = collect(range(1, 7))
+                ->map(function ($isoDay) use ($user) {
+                    $hours = $user->workHoursForDay($isoDay);
+
+                    if (
+                        $hours === null ||
+                        empty($hours['break_start']) ||
+                        empty($hours['break_end'])
+                    ) {
+                        return null;
+                    }
+
+                    return [
+                        'id' => 'weekly-break-' . $isoDay,
+                        'title' => 'ОБЕД',
+                        'daysOfWeek' => [$isoDay % 7],
+                        'startTime' => substr($hours['break_start'], 0, 8),
+                        'endTime' => substr($hours['break_end'], 0, 8),
+                        'display' => 'background',
+                        'backgroundColor' => '#deb4b4',
+                        'borderColor' => '#deb4b4',
+                        'editable' => false,
+                        'extendedProps' => [
+                            'type' => 'lunch_break',
+                        ],
+                    ];
+                })
+                ->filter()
+                ->values();
+        }
+
+        return response()->json(
+            $appointments
+                ->concat($daysOff)
+                ->concat($weeklyDaysOff)
+                ->concat($weeklyBreaks)
+                ->values()
+        );
     }
 
     public function create(Request $request)
     {
-        $services = AlphabeticalOrder::byName(Auth::user()->services()->get());
-        $clients = AlphabeticalOrder::byName(Auth::user()->clients()
-            ->with('services')
-            ->get());
+        $services = AlphabeticalOrder::byName(
+            Auth::user()->services()->get()
+        );
+
+        $clients = AlphabeticalOrder::byName(
+            Auth::user()->clients()
+                ->with('services')
+                ->get()
+        );
 
         $start = $request->query('start');
         $end = $request->query('end');
 
-        return view('appointments.create', compact('services', 'clients', 'start', 'end'));
+        // Плановые выходные по недельному расписанию.
+        $weeklyDaysOff = [];
+
+        if (Auth::user()->isMaster()) {
+            for ($isoDay = 1; $isoDay <= 7; $isoDay++) {
+                if (Auth::user()->workHoursForDay($isoDay) === null) {
+                    $weeklyDaysOff[] = $isoDay % 7;
+                }
+            }
+        }
+
+        // Дополнительные исключения из расписания.
+        $daysOff = Auth::user()->daysOff()
+            ->orderBy('date')
+            ->get(['date', 'is_all_day', 'start_time', 'end_time'])
+            ->map(function ($dayOff) {
+                return [
+                    'date' => $dayOff->date->format('Y-m-d'),
+                    'is_all_day' => $dayOff->is_all_day,
+                    'start_time' => $dayOff->start_time,
+                    'end_time' => $dayOff->end_time,
+                ];
+            })
+            ->values()
+            ->all();
+
+        return view('appointments.create', compact(
+            'services',
+            'clients',
+            'start',
+            'end',
+            'daysOff',
+            'weeklyDaysOff'
+        ));
     }
+
 
     public function store(Request $request)
     {

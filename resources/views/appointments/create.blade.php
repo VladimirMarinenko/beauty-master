@@ -31,6 +31,16 @@
         .air-datepicker-cell.-day-.appointment-past-date:not(.-selected-) {
             color: #dedede;
         }
+        .air-datepicker-cell.-day-.appointment-day-off:not(.-selected-) {
+            background: #ffbdbd;
+            color: #705050;
+            border-radius: 6px;
+        }
+
+        .air-datepicker-cell.-day-.appointment-day-off:not(.-selected-):hover {
+            background: #d1d5db;
+            color: #374151;
+        }
     </style>
 
     <div class="app-container">
@@ -289,11 +299,44 @@
                     }
                 });
 
+                const daysOff = @json($daysOff ?? []);
+
+                const daysOffDates = new Set(
+                    daysOff
+                        .filter(dayOff => dayOff.is_all_day)
+                        .map(dayOff => dayOff.date)
+                );
+
+                const weeklyDaysOff = new Set(@json($weeklyDaysOff ?? []));
+
+                function formatCalendarDate(date) {
+                    const year = date.getFullYear();
+                    const month = String(date.getMonth() + 1).padStart(2, '0');
+                    const day = String(date.getDate()).padStart(2, '0');
+
+                    return `${year}-${month}-${day}`;
+                }
+
                 new AirDatepicker(startDateInput, {
                     locale: ruLocale, dateFormat: 'yyyy-MM-dd', firstDay: 1, buttons: ['today', 'clear'],
                     onRenderCell: function ({ date, cellType }) {
-                        if (cellType === 'day' && date.getTime() < new Date().setHours(0, 0, 0, 0)) {
-                            return { classes: 'appointment-past-date' };
+                        if (cellType !== 'day') return;
+
+                        const classes = [];
+                        const dateString = formatCalendarDate(date);
+
+                        if (date.getTime() < new Date().setHours(0, 0, 0, 0)) {
+                            classes.push('appointment-past-date');
+                        }
+
+                        const isWeeklyDayOff = weeklyDaysOff.has(date.getDay());
+
+                        if (daysOffDates.has(dateString) || isWeeklyDayOff) {
+                            classes.push('appointment-day-off');
+                        }
+
+                        if (classes.length) {
+                            return { classes: classes.join(' ') };
                         }
                     },
                     onSelect: function ({ date, formattedDate }) {

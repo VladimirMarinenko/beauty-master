@@ -295,4 +295,9 @@ class User extends Authenticatable
         $step = (int) ($this->slot_step ?: 5);
         return in_array($step, self::allowedSlotSteps(), true) ? $step : 5;
     }
+
+    public function daysOff(): HasMany
+    {
+        return $this->hasMany(MasterDayOff::class, 'master_id');
+    }
 }

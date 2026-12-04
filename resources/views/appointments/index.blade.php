@@ -252,46 +252,101 @@
             }
             .fc .fc-timegrid-slot { height: 28px; }
         }
+
+        /* Полностью нерабочий день */
+        .fc .fc-daygrid-day-frame.fc-day-off-cell {
+            background-color: #deb4b4 !important;
+        }
+
+        .fc .fc-day-off-label {
+            display: block;
+            margin: 8px 2px 0;
+            color: #dc2626;
+            font-size: 11px;
+            font-weight: 800;
+            text-align: center;
+            letter-spacing: 0.3px;
+            line-height: 1.3;
+        }
     </style>
+
     <script>
         document.addEventListener('DOMContentLoaded', function () {
             var calendarEl = document.getElementById('calendar');
+
+            if (!calendarEl) {
+                return;
+            }
+
             var historyKey = 'beautyMasterCalendar';
             var entryState = window.history.state && window.history.state[historyKey];
-            if (!window.validCalendarContext(entryState)) entryState = null;
+
+            if (!window.validCalendarContext(entryState)) {
+                entryState = null;
+            }
+
             var initialDate = calendarEl.getAttribute('data-initial-date');
             var initialView = calendarEl.getAttribute('data-initial-view');
-            // Explicit return URLs win over history left by an older script.
-            // datesSet keeps that URL current, so reloads still restore UI changes.
-            if (entryState && ((initialDate && entryState.date !== initialDate)
-                || (initialView && entryState.view !== initialView))) entryState = null;
+
+            if (
+                entryState &&
+                (
+                    (initialDate && entryState.date !== initialDate) ||
+                    (initialView && entryState.view !== initialView)
+                )
+            ) {
+                entryState = null;
+            }
+
             var returnContext = entryState && window.validCalendarContext(entryState.returnContext)
-                ? entryState.returnContext : null;
+                ? entryState.returnContext
+                : null;
+
             var selectionGuard = window.createCalendarSelectionGuard();
-            var calendar = new FullCalendar.Calendar(calendarEl, {
-                initialView: initialView || (entryState ? entryState.view : 'listWeek'),
+            var calendar;
+
+            // Текущее представление календаря.
+            var currentViewType = initialView || (entryState ? entryState.view : 'listWeek');
+
+            calendar = new FullCalendar.Calendar(calendarEl, {
+                initialView: currentViewType,
                 initialDate: initialDate || (entryState ? entryState.date : undefined),
+
                 locale: 'ru',
                 firstDay: 1,
                 height: 'auto',
                 selectable: true,
-                selectAllow: function(selection) {
-                    return calendar.view.type !== 'dayGridMonth' && !selectionGuard.isSuppressed();
+
+                selectAllow: function (selection) {
+                    return calendar.view.type !== 'dayGridMonth' &&
+                        !selectionGuard.isSuppressed();
                 },
-                datesSet: function(info) {
-                    // Store the current view/date in this browser-history entry. A month
-                    // click creates a separate day entry, so Back restores the exact month.
-                    // The form's HTML Back link returns to the view that opens it,
-                    // not the month visited before this day. Refresh on every date
-                    // change too (day arrows/swipes and restored legacy history).
-                    // Browser Back still uses the separate entries below.
+
+                datesSet: function (info) {
+                    var previousViewType = currentViewType;
+
+                    currentViewType = info.view.type;
+
+                    if (previousViewType !== currentViewType) {
+                        info.view.calendar.refetchEvents();
+                    }
+
                     returnContext = {
                         view: info.view.type,
                         date: window.buildCalendarLocalDate(info.view.calendar.getDate())
                     };
+
                     var createLink = document.getElementById('new-appointment-link');
-                    if (createLink) createLink.href = window.appendCalendarReturnContext('/appointments/create', returnContext);
+
+                    if (createLink) {
+                        createLink.href = window.appendCalendarReturnContext(
+                            '/appointments/create',
+                            returnContext
+                        );
+                    }
+
                     var state = Object.assign({}, window.history.state || {});
+
                     state[historyKey] = {
                         returnContext: returnContext,
                         view: info.view.type,
@@ -299,14 +354,17 @@
                         scrollX: window.scrollX || 0,
                         scrollY: window.scrollY || 0
                     };
-                    var url = new URL(window.location.href, window.location.origin);
+
+                    var url = new URL(window.location.href);
+
                     url.searchParams.set('date', state[historyKey].date);
                     url.searchParams.set('view', state[historyKey].view);
+
                     window.history.replaceState(state, '', url.href);
-                    // FullCalendar otherwise carries a date selection into the
-                    // newly-rendered month/day, so a later tap can reuse stale dates.
+
                     window.clearCalendarSelection(calendar);
                 },
+
                 selectMirror: true,
                 nowIndicator: true,
 
@@ -315,21 +373,39 @@
                     center: 'title',
                     right: 'dayGridMonth,listWeek'
                 },
+
                 buttonText: {
                     today: 'Сегодня',
                     month: 'Месяц',
                     listWeek: 'Список'
                 },
+
                 views: {
                     dayGridMonth: {
                         dayMaxEvents: 3,
-                        moreLinkContent: function(info) { return '+' + info.num; },
-                        moreLinkHint: function(count) { return 'Скрытых записей: ' + count; }
+
+                        moreLinkContent: function (info) {
+                            return '+' + info.num;
+                        },
+
+                        moreLinkHint: function (count) {
+                            return 'Скрытых записей: ' + count;
+                        }
                     },
+
                     listWeek: {
-                        listDayFormat: { weekday: 'long', day: 'numeric', month: 'numeric' },
-                        listDaySideFormat: { hour: '2-digit', minute: '2-digit' }
+                        listDayFormat: {
+                            weekday: 'long',
+                            day: 'numeric',
+                            month: 'numeric'
+                        },
+
+                        listDaySideFormat: {
+                            hour: '2-digit',
+                            minute: '2-digit'
+                        }
                     },
+
                     timeGridDay: {
                         slotMinTime: '08:00:00',
                         slotMaxTime: '22:00:00',
@@ -340,38 +416,79 @@
                     }
                 },
 
-                events: function(fetchInfo, successCallback, failureCallback) {
-                    fetch('/appointments/events')
-                        .then(response => response.json())
-                        .then(data => {
-                            localStorage.setItem('cached_events', JSON.stringify(data));
+                // Загрузка событий с сервера.
+                events: function (fetchInfo, successCallback, failureCallback) {
+                    var viewType = currentViewType;
+                    var cacheKey = 'cached_events_' + viewType;
+
+                    fetch('/appointments/events?view=' + encodeURIComponent(viewType))
+                        .then(function (response) {
+                            if (!response.ok) {
+                                throw new Error(
+                                    'Ошибка загрузки событий: ' + response.status
+                                );
+                            }
+
+                            return response.json();
+                        })
+                        .then(function (data) {
+                            localStorage.setItem(cacheKey, JSON.stringify(data));
                             successCallback(data);
                         })
-                        .catch(() => {
-                            const cached = localStorage.getItem('cached_events');
-                            if (cached) successCallback(JSON.parse(cached));
-                            else failureCallback(new Error('No cached events'));
+                        .catch(function (error) {
+                            console.error('Ошибка загрузки календаря:', error);
+
+                            var cached = localStorage.getItem(cacheKey);
+
+                            if (cached) {
+                                try {
+                                    successCallback(JSON.parse(cached));
+                                } catch (parseError) {
+                                    console.error(
+                                        'Ошибка чтения кэша календаря:',
+                                        parseError
+                                    );
+
+                                    failureCallback(parseError);
+                                }
+                            } else {
+                                failureCallback(error);
+                            }
                         });
                 },
 
-                dateClick: function(info) {
-                    if (selectionGuard.isSuppressed()) return;
+                // Клик по дате.
+                dateClick: function (info) {
+                    if (selectionGuard.isSuppressed()) {
+                        return;
+                    }
+
                     if (info.view.type === 'dayGridMonth') {
-                        // Capture the month entry's latest scroll offset before
-                        // pushing the day entry; the browser can't infer it later.
-                        var monthState = Object.assign({}, window.history.state || {});
+                        var monthState = Object.assign(
+                            {},
+                            window.history.state || {}
+                        );
+
                         monthState[historyKey] = {
                             view: 'dayGridMonth',
                             date: window.buildCalendarLocalDate(calendar.getDate()),
                             scrollX: window.scrollX || 0,
                             scrollY: window.scrollY || 0
                         };
-                        window.history.replaceState(monthState, '', window.location.href);
+
+                        window.history.replaceState(
+                            monthState,
+                            '',
+                            window.location.href
+                        );
+
                         returnContext = {
                             view: 'dayGridMonth',
                             date: window.buildCalendarLocalDate(calendar.getDate())
                         };
+
                         var state = Object.assign({}, monthState);
+
                         state[historyKey] = {
                             returnContext: returnContext,
                             view: 'timeGridDay',
@@ -379,76 +496,192 @@
                             scrollX: window.scrollX || 0,
                             scrollY: window.scrollY || 0
                         };
-                        window.history.pushState(state, '', window.location.href);
+
+                        window.history.pushState(
+                            state,
+                            '',
+                            window.location.href
+                        );
+
                         calendar.changeView('timeGridDay', info.dateStr);
+
                         return;
                     }
 
-                    // Empty time-grid slots open the form for the tapped time.
-                    // The day view uses 30-minute slots; appointment duration can
-                    // be changed in the form after choosing a service.
                     if (info.view.type === 'timeGridDay') {
-                        window.location.href = window.buildAppointmentCreateUrlForSlot(info.date, 30, returnContext);
+                        window.location.href = window.buildAppointmentCreateUrlForSlot(
+                            info.date,
+                            30,
+                            returnContext
+                        );
                     }
                 },
 
-                select: function(info) {
-                    if (info.view.type !== 'timeGridDay' || selectionGuard.isSuppressed()) return;
+                // Выделение временного интервала для новой записи.
+                select: function (info) {
+                    if (
+                        info.view.type !== 'timeGridDay' ||
+                        selectionGuard.isSuppressed()
+                    ) {
+                        return;
+                    }
 
-                    window.location.href = window.buildAppointmentCreateUrl(info.startStr, info.endStr, returnContext);
+                    window.location.href = window.buildAppointmentCreateUrl(
+                        info.startStr,
+                        info.endStr,
+                        returnContext
+                    );
                 },
 
-                eventClick: function(info) {
-                    if (selectionGuard.isSuppressed()) return;
+                // Клик по существующей записи.
+                eventClick: function (info) {
+                    if (selectionGuard.isSuppressed()) {
+                        return;
+                    }
+
+                    if (info.event.extendedProps.type === 'day_off') {
+                        return;
+                    }
+
                     if (info.view.type === 'dayGridMonth') {
                         return;
                     }
+
                     window.location.href = '/appointments/' + info.event.id + '/edit';
                 },
 
-                eventDidMount: function(info) {
-                    var props = info.event.extendedProps;
+                // Оформление событий.
+                eventDidMount: function (info) {
+                    var props = info.event.extendedProps || {};
+
+                    if (props.type === 'day_off') {
+                        // Полные выходные оформляем только в месячном календаре.
+                        if (
+                            info.view.type !== 'dayGridMonth' ||
+                            !props.is_all_day
+                        ) {
+                            return;
+                        }
+
+                        info.el.title = 'Выходной — весь день';
+
+                        var dayCell = info.el.closest('.fc-daygrid-day');
+
+                        if (dayCell) {
+                            var frame = dayCell.querySelector(
+                                '.fc-daygrid-day-frame'
+                            );
+
+                            if (frame) {
+                                frame.classList.add('fc-day-off-cell');
+
+                                if (!frame.querySelector('.fc-day-off-label')) {
+                                    var label = document.createElement('div');
+
+                                    label.className = 'fc-day-off-label';
+                                    label.textContent = 'ВЫХОДНОЙ';
+
+                                    frame.appendChild(label);
+                                }
+                            }
+                        }
+
+                        return;
+                    }
+
+                    // Подсказки для обычных записей.
                     var lines = [];
-                    if (props.client_phone) lines.push('Тел: ' + props.client_phone);
-                    if (props.total_price) lines.push('Стоимость: ' + parseFloat(props.total_price).toFixed(0) + ' ₽');
-                    if (props.total_duration) lines.push('Длительность: ' + props.total_duration + ' мин');
+
+                    if (props.client_phone) {
+                        lines.push('Тел: ' + props.client_phone);
+                    }
+
+                    if (props.total_price) {
+                        lines.push(
+                            'Стоимость: ' +
+                            parseFloat(props.total_price).toFixed(0) +
+                            ' ₽'
+                        );
+                    }
+
+                    if (props.total_duration) {
+                        lines.push(
+                            'Длительность: ' +
+                            props.total_duration +
+                            ' мин'
+                        );
+                    }
+
                     info.el.title = lines.join('\n');
                 }
             });
 
             calendar.render();
-            window.addEventListener('popstate', function(event) {
+
+            // Возврат назад/вперёд в истории браузера.
+            window.addEventListener('popstate', function (event) {
                 var saved = event.state && event.state[historyKey];
-                if (!window.validCalendarContext(saved)) return;
-                returnContext = window.validCalendarContext(saved.returnContext) ? saved.returnContext : null;
-                if (calendar.view.type !== saved.view || window.buildCalendarLocalDate(calendar.getDate()) !== saved.date) {
+
+                if (!window.validCalendarContext(saved)) {
+                    return;
+                }
+
+                returnContext = window.validCalendarContext(saved.returnContext)
+                    ? saved.returnContext
+                    : null;
+
+                if (
+                    calendar.view.type !== saved.view ||
+                    window.buildCalendarLocalDate(calendar.getDate()) !== saved.date
+                ) {
                     calendar.changeView(saved.view, saved.date);
                 }
-                window.requestAnimationFrame(function() {
-                    window.scrollTo(saved.scrollX || 0, saved.scrollY || 0);
+
+                window.requestAnimationFrame(function () {
+                    window.scrollTo(
+                        saved.scrollX || 0,
+                        saved.scrollY || 0
+                    );
                 });
             });
+
+            // Свайп для переключения месяцев.
             window.enableCalendarMonthSwipe(calendarEl, calendar, {
-                onHorizontalStart: function() {
+                onHorizontalStart: function () {
                     selectionGuard.suppressForCurrentGesture();
                     window.clearCalendarSelection(calendar);
                 },
-                onHorizontalEnd: function() {
+
+                onHorizontalEnd: function () {
                     selectionGuard.releaseAfterCurrentGesture();
                 }
             });
         });
 
-        window.addEventListener('load', function() {
+        // Синхронизация Service Worker.
+        window.addEventListener('load', function () {
             if (navigator.onLine && 'serviceWorker' in navigator) {
-                navigator.serviceWorker.ready.then(reg => reg.active.postMessage({ action: 'sync-now' }));
+                navigator.serviceWorker.ready.then(function (reg) {
+                    if (reg.active) {
+                        reg.active.postMessage({
+                            action: 'sync-now'
+                        });
+                    }
+                });
             }
         });
 
-        window.addEventListener('online', function() {
+        window.addEventListener('online', function () {
             if ('serviceWorker' in navigator) {
-                navigator.serviceWorker.ready.then(reg => reg.active.postMessage({ action: 'sync-now' }));
+                navigator.serviceWorker.ready.then(function (reg) {
+                    if (reg.active) {
+                        reg.active.postMessage({
+                            action: 'sync-now'
+                        });
+                    }
+                });
             }
         });
     </script>
+
 </x-app-layout>

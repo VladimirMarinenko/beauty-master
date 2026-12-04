@@ -3,18 +3,25 @@
 namespace App\Http\Controllers;
 
 use App\Http\Requests\ProfileUpdateRequest;
+use App\Models\MasterDayOff;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Redirect;
+use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 class ProfileController extends Controller
 {
     public function edit(Request $request): View
     {
+        $user = $request->user();
+
         return view('profile.edit', [
-            'user' => $request->user(),
+            'user' => $user,
+            'daysOff' => $user->isMaster()
+                ? $user->daysOff()->orderBy('date')->get()
+                : collect(),
         ]);
     }
 
@@ -32,6 +39,7 @@ class ProfileController extends Controller
             if (is_array($workHoursInput)) {
                 $user->work_hours = $this->buildWorkHours($workHoursInput);
             }
+
             if (isset($data['slot_step'])) {
                 $user->slot_step = (int) $data['slot_step'];
             }
@@ -44,6 +52,72 @@ class ProfileController extends Controller
         $user->save();
 
         return Redirect::route('profile.edit')->with('status', 'profile-updated');
+    }
+
+    /**
+     * Добавить исключение доступности мастера.
+     */
+    public function storeDayOff(Request $request): RedirectResponse
+    {
+        $user = $request->user();
+
+        abort_unless($user->isMaster(), 403);
+
+        $isAllDay = $request->boolean('is_all_day');
+
+        $validated = $request->validate([
+            'date' => [
+                'required',
+                'date_format:Y-m-d',
+                'after_or_equal:today',
+                Rule::unique('master_days_off', 'date')
+                    ->where('master_id', $user->id),
+            ],
+            'is_all_day' => ['required', 'boolean'],
+            'start_time' => [
+                Rule::requiredIf(! $isAllDay),
+                'nullable',
+                'date_format:H:i',
+            ],
+            'end_time' => [
+                Rule::requiredIf(! $isAllDay),
+                'nullable',
+                'date_format:H:i',
+                'after:start_time',
+            ],
+        ], [
+            'date.unique' => 'На эту дату исключение уже добавлено.',
+            'date.after_or_equal' => 'Нельзя добавить исключение на прошедшую дату.',
+            'start_time.required' => 'Укажите начало недоступности.',
+            'end_time.required' => 'Укажите окончание недоступности.',
+            'end_time.after' => 'Время окончания должно быть позже времени начала.',
+        ]);
+
+        $user->daysOff()->create([
+            'date' => $validated['date'],
+            'is_all_day' => $isAllDay,
+            'start_time' => $isAllDay ? null : $validated['start_time'],
+            'end_time' => $isAllDay ? null : $validated['end_time'],
+        ]);
+
+        return Redirect::route('profile.edit')
+            ->with('success', 'Исключение доступности добавлено.');
+    }
+
+    /**
+     * Удалить исключение и восстановить доступность.
+     */
+    public function destroyDayOff(Request $request, MasterDayOff $dayOff): RedirectResponse
+    {
+        $user = $request->user();
+
+        abort_unless($user->isMaster(), 403);
+        abort_unless((int) $dayOff->master_id === (int) $user->id, 404);
+
+        $dayOff->delete();
+
+        return Redirect::route('profile.edit')
+            ->with('success', 'Исключение удалено. Доступность восстановлена.');
     }
 
     public function destroy(Request $request): RedirectResponse
@@ -74,9 +148,9 @@ class ProfileController extends Controller
 
         for ($i = 1; $i <= 7; $i++) {
             $day = $input[$i] ?? $input[(string) $i] ?? [];
-            $enabled = !empty($day['enabled']);
+            $enabled = ! empty($day['enabled']);
 
-            if (!$enabled) {
+            if (! $enabled) {
                 $result[(string) $i] = null;
                 continue;
             }
@@ -87,11 +161,22 @@ class ProfileController extends Controller
             $breakStart = $day['break_start'] ?? null;
             $breakEnd = $day['break_end'] ?? null;
 
-            if ($breakStart === '') $breakStart = null;
-            if ($breakEnd === '') $breakEnd = null;
+            if ($breakStart === '') {
+                $breakStart = null;
+            }
 
-            // Обед учитываем только если заданы оба времени и обед внутри смены
-            if (!$breakStart || !$breakEnd || $breakStart >= $breakEnd || $breakStart < $start || $breakEnd > $end) {
+            if ($breakEnd === '') {
+                $breakEnd = null;
+            }
+
+            // Обед учитываем только если заданы оба времени и обед внутри смены.
+            if (
+                ! $breakStart ||
+                ! $breakEnd ||
+                $breakStart >= $breakEnd ||
+                $breakStart < $start ||
+                $breakEnd > $end
+            ) {
                 $breakStart = $breakEnd = null;
             }
 
